@@ -105,3 +105,28 @@ class RuntimeTests(unittest.TestCase):
             node.pub.publish.assert_called_once()
         finally:
             node.destroy_node()
+
+    def test_adapter_starts_base_link_at_origin_of_exported_frame(self):
+        robot = self.robot()
+        robot['localization']['body_to_base_translation'] = [-0.23, 0., -0.18]
+        robot['localization']['body_to_base_quaternion'] = [0., 0., 2**-.5, 2**-.5]
+        node = Adapter(robot)
+        node.pub, node.tf = Mock(), Mock()
+        try:
+            msg = Odometry()
+            msg.header.stamp = node.get_clock().now().to_msg()
+            msg.header.frame_id, msg.child_frame_id = 'camera_init', 'body'
+            msg.pose.pose.orientation.w = 1.
+            node.on_odom(msg)
+            pose = node.pub.publish.call_args.args[0].pose.pose
+            tf = node.tf.sendTransform.call_args.args[0].transform
+            for p in (pose.position, tf.translation):
+                self.assertAlmostEqual(abs(p.x)+abs(p.y)+abs(p.z), 0.)
+            self.assertAlmostEqual(abs(pose.orientation.w), 1.)
+            self.assertAlmostEqual(abs(tf.rotation.w), 1.)
+            # camera_init (the IMU at startup) sits at the base_link -> body mount.
+            xyz, quat = node.origin
+            self.assertEqual([round(float(v), 6) for v in xyz], [0., -0.23, 0.18])
+            self.assertAlmostEqual(abs(float(quat[2])), 2**-.5)
+        finally:
+            node.destroy_node()
